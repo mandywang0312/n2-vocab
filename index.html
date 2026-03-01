@@ -18281,11 +18281,28 @@ function tapCard(){
   if(!revealed){revealed=true;d.classList.add('open');h.style.opacity='0.5';h.textContent='再次点击收起';}
   else{revealed=false;d.classList.remove('open');h.style.opacity='0.7';h.textContent='点击查看释义';}
 }
+// 缓存找到的日语语音
+let _jaVoice = null;
+function getJaVoice() {
+  if (_jaVoice) return _jaVoice;
+  const voices = speechSynthesis.getVoices();
+  // 优先找 Kyoko / Otoya，其次任意 ja-JP 语音
+  _jaVoice = voices.find(v => /Kyoko/i.test(v.name))
+          || voices.find(v => /Otoya/i.test(v.name))
+          || voices.find(v => v.lang === 'ja-JP')
+          || voices.find(v => v.lang.startsWith('ja'));
+  return _jaVoice;
+}
+// 语音列表异步加载时重新缓存
+speechSynthesis.onvoiceschanged = () => { _jaVoice = null; };
+
 function speak(text){
   if(!window.speechSynthesis)return;
   speechSynthesis.cancel();
   const u=new SpeechSynthesisUtterance(text);
-  u.lang='ja-JP';u.rate=0.82;
+  u.lang='ja-JP'; u.rate=0.82;
+  const v = getJaVoice();
+  if(v) u.voice = v;
   const wave=document.getElementById('wave');
   u.onstart=()=>wave.classList.add('on');
   u.onend=u.onerror=()=>wave.classList.remove('on');
