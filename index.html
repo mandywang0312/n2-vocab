@@ -104,9 +104,28 @@
   .quiz-result { padding:0 20px 12px; text-align:center; font-size:13px; min-height:18px; }
   .quiz-result.ok { color:var(--green); }
   .quiz-result.ng { color:#e8856f; }
+  /* 加载屏 */
+  #loadScreen {
+    position:fixed; inset:0; background:var(--ink); z-index:999;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:24px; transition:opacity 0.5s ease;
+  }
+  #loadScreen.hide { opacity:0; pointer-events:none; }
+  .load-logo { font-family:'Noto Serif JP',serif; font-size:32px; color:white; letter-spacing:0.15em; }
+  .load-logo em { color:var(--red); font-style:normal; }
+  .load-bar-wrap { width:180px; height:2px; background:rgba(255,255,255,0.1); border-radius:2px; overflow:hidden; }
+  .load-bar { height:100%; width:0%; background:var(--red); border-radius:2px; transition:width 0.2s ease; }
+  .load-tip { font-size:12px; color:rgba(255,255,255,0.3); letter-spacing:0.06em; }
 </style>
 </head>
 <body>
+
+<!-- 加载屏 -->
+<div id="loadScreen">
+  <div class="load-logo">N<em>2</em> 速记</div>
+  <div class="load-bar-wrap"><div class="load-bar" id="loadBar"></div></div>
+  <div class="load-tip" id="loadTip">正在加载词库…</div>
+</div>
 
 <div class="progress-strip"><div class="progress-fill" id="pFill"></div></div>
 <div class="topbar">
@@ -18334,26 +18353,63 @@ function ansQ(el,selId,corrId){
   setTimeout(()=>{closeQuiz();next();},1800);
 }
 function closeQuiz(){document.getElementById('quizOverlay').classList.remove('show');}
-async function boot(){
-  try{
-    const resp=await fetch('vocab-bank.json');
-    if(resp.ok){
-      const extra=await resp.json();
-      if(Array.isArray(extra)&&extra.length){
-        const maxId=BANK.reduce((m,w)=>Math.max(m,w.id||0),0);
-        let nextId=maxId+1;
-        const normalized=extra.map(w=>({
-          ...w,
-          id:w.id??nextId++
-        }));
-        BANK=BANK.concat(normalized);
+// ── 分批渲染：将词库解析分成小块，避免页面卡死 ──
+function parseBank(raw, onProgress, onDone) {
+  const CHUNK = 200;
+  let idx = 0;
+  const total = raw.length;
+  const result = [];
+  function step() {
+    const end = Math.min(idx + CHUNK, total);
+    for (; idx < end; idx++) result.push(raw[idx]);
+    const pct = Math.round(idx / total * 90);
+    onProgress(pct, idx, total);
+    if (idx < total) requestAnimationFrame(step);
+    else onDone(result);
+  }
+  requestAnimationFrame(step);
+}
+
+async function boot() {
+  const loadBar = document.getElementById('loadBar');
+  const loadTip = document.getElementById('loadTip');
+  const loadScreen = document.getElementById('loadScreen');
+
+  // 阶段1：尝试加载外部词库（可选）
+  let extra = [];
+  try {
+    const resp = await fetch('vocab-bank.json');
+    if (resp.ok) {
+      const data = await resp.json();
+      if (Array.isArray(data) && data.length) {
+        const maxId = BANK.reduce((m, w) => Math.max(m, w.id || 0), 0);
+        let nextId = maxId + 1;
+        extra = data.map(w => ({ ...w, id: w.id ?? nextId++ }));
       }
     }
-  }catch(e){
-    console.warn('加载外部词库失败，将仅使用内置词库。',e);
+  } catch (e) {
+    // 没有外部词库，仅用内置
   }
-  getNext=makeQueue(BANK);
-  init();
+
+  const allRaw = extra.length ? BANK.concat(extra) : BANK;
+  loadTip.textContent = '正在初始化 ' + allRaw.length + ' 个词条…';
+
+  // 阶段2：分批处理词库，实时更新进度条
+  parseBank(allRaw, (pct, cur, total) => {
+    loadBar.style.width = pct + '%';
+    if (cur % 400 === 0) loadTip.textContent = '已加载 ' + cur + ' / ' + total + ' 个词条';
+  }, (result) => {
+    loadBar.style.width = '100%';
+    loadTip.textContent = '加载完成，共 ' + result.length + ' 个词条 ✓';
+    BANK = result;
+    getNext = makeQueue(BANK);
+    // 稍作停顿让进度条到100%再消失
+    setTimeout(() => {
+      loadScreen.classList.add('hide');
+      setTimeout(() => loadScreen.remove(), 600);
+      init();
+    }, 400);
+  });
 }
 boot();
 </script>
